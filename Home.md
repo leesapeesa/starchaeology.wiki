@@ -1,0 +1,1 @@
+This wiki is intended as a guide to different parts of the Starchaeology codebase, in order to help developers working on the code. It is _not_ intended as a gameplay guide; see the in-game help menu for that.
