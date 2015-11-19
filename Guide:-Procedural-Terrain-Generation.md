@@ -150,3 +150,22 @@ float stepSize = 1f / terrain.terrainData.heightmapResolution;
 Then, for each index `(x,y)` in the heightmap, the corresponding location in the terrain is `(x*stepSize, y*stepSize)`. 
 
 Now we can look up the corresponding position in the noise space. We always normalize our noise coordinates to be of size 1x1, centered at a randomly chosen seed point in order to make terrains look different each time.
+```csharp
+Vector3 pointLeft = Vector3.Lerp(point00, point01, y * stepSize);
+Vector3 pointRight = Vector3.Lerp(point10, point11, y * stepSize);
+...
+Vector3 point = Vector3.Lerp(pointLeft, pointRight, x * stepSize);
+```
+
+Finally, we sample the noise value at the computed point in noise space:
+```csharp
+float sample = Noise.Sum(noiseFunction, point, frequency, octaves, lacunarity, gain);
+```
+And use it as the heightmap value at the current index!
+```csharp
+heights[y, x] = heightRatio * (sample - 1) + 1;
+```
+
+The only tricky thing here that we haven't yet talked about is heightRatio. That exists in order to work with the procedures we are about to describe in the next section...
+
+## Making the terrain work with 2d view
