@@ -30,29 +30,27 @@ And then we find how far we are from it.
 float posx0 = point.x - ix0;
 float posy0 = point.y - iy0;
 ```
-Now, the important thing to note is that gradients are considered to be periodic with each unit step, so the next value will be 1 unit step away. Thus, we get the following code:
+Now, the important thing to note is that gradients are considered to be periodic with each unit step, so the previous value will be 1 unit step away. Thus, we get the following code:
 ```csharp
 float posx1 = posx0 - 1f;
 float posy1 = posy0 - 1f;
 ```
 These four coordinates form a unit square, as shown below:
 ```
-(posx0, posy1)-------(posx1, posy1)
+(posx1, posy0)-------(posx0, posy0)
        |                    |
        |                    |
        |                    |
        |                    |
        |                    |
        |                    |
-(posx0, posy0)-------(posx1, posy0)
+(posx1, posy1)-------(posx0, posy1)
 ```
 We now have all the coordinates we need to compute changes. We can now use these to create some random values.
 
 ### Correlating points with "random" values
 
 In order for the noise to look convincing, each coordinate needs to be associated with some random value. Perlin noise uses computations to generate values, but these computations still need a starting point that has random-like properties.
-
-> NOTE: A good way to think about this is to make an analogy to how ice requires an irregular seed to first crystalize. This is why extremely pure water can remain liquid even below the freezing point.
 
 At this point, we just want to hardcode a random-like sequence that can form the starting point. Ken Perlin, the inventor of Perlin noise, provides a reference sequence in his publications, and we use the same sequence in our code, encoded as a table named `hash`. It is not reproduced here as it is quite large, but suffice it to say it is random enough to produce interesting noise.
 
@@ -102,18 +100,8 @@ float val01 = Vector2.Dot(dir01, new Vector2(posx0, posy1));
 float val10 = Vector2.Dot(dir10, new Vector2(posx1, posy0));
 float val11 = Vector2.Dot(dir11, new Vector2(posx1, posy1));
 ```
-Here is a visual representation of where these values are in relation to our unit square and input coordinate p:
-```
-val01-------------val11
-  |                 |
-  |                 |
-  |                 |
-  |     p           |
-  |                 |
-  |                 |
-val00-------------val10
-```
-Of course, the value we are really looking for is the value at our input coordinate, p. One way to get that might be to linearly interpolate between the corner values (i.e. assume the change between the corner values is linear, and the compute the value at p using point-slope form). Instead, however, Perlin noise assumes the change between values is polynomial. We can achieve this type of interpolation by passing p into the desired polynomial, and linearly interpolating at the resulting point. Perlin used the following polynomial:
+
+Of course, the value we are really looking for is the value at our input coordinate. Looking back at the unit square diagram, this coordinate is the top-right corner of our unit square. One way to get the value might be to linearly interpolate between the corner values (i.e. assume the change between the corner values is linear, and the compute the value at p using point-slope form). Instead, however, Perlin noise assumes the change between values is polynomial. We can achieve this type of interpolation by passing p into the desired polynomial, and linearly interpolating at the resulting point. Perlin used the following polynomial:
 ```
 f(t) = 6t^5 - 15t^4 + 10t^3
 ```
@@ -133,7 +121,31 @@ And that's all there is to Perlin noise!
 
 ## Making noise more interesting
 
-TODO
+In real life, terrains are noisy not just on the large scale, but also on the small scale. A coastline looks jagged overall, but a small part of the coastline also looks jagged. In mathematical terms, we say that terrain is _fractal_ in nature. We can simulate this effect by taking a noise function and recursively applying noise to its output using the same noise function multiple times.
+
+Let's see how this works in the code. In the `sum` function, we first take the random noise sample:
+```csharp
+float sum = function(point, frequency);
+```
+Now we want to warp this sample by applying it to itself multiple times. Of course, we don't want to recurse infinitely, so we put an upper limit on how deep we go. This is defined by the `octaves` parameter. For each octave, we descend...
+```csharp
+for (int i = 1; i < octaves; i++)
+{
+    ...
+```
+For best results, we want to make the next layer of noise a little noisier. How much more? We can specify using the `lacunarity` parameter
+```csharp
+    frequency *= lacunarity;
+```
+Of course, as we go down each level, we also want to be going smaller and smaller (think Mandelbrot set), so we adjust the noise levels using the `gain` parameter:
+```csharp
+    amplitude *= gain;
+```
+And we make the next call the the noise function:
+```csharp
+    sum += function(point, frequency) * amplitude;
+```
+Once the loop is done, we can return our fractally-modified sample.
 
 ## Applying noise to terrain
 
@@ -169,3 +181,21 @@ heights[y, x] = heightRatio * (sample - 1) + 1;
 The only tricky thing here that we haven't yet talked about is heightRatio. That exists in order to work with the procedures we are about to describe in the next section...
 
 ## Making the terrain work with 2d view
+
+Unfortunately, if we stopped there, the terrain would look rather ugly in the 2d view of our game. In the 2d view, we look at the terrain from the side, but since all we've done is deform a flat plane, the terrain does not have any side faces, and we would only be seeing the flat edge of the deformed plane. We can fix this by taking all the points on the edge facing the camera and dropping them down to a very negative height coordinate, thus producing a camera-facing face. 
+
+Unfortunately, due to how Unity's terrain engine works, it's not quite that simple. Recall that our terrain has a _height_ which determines how high we will let our hills and valleys go. Unity terrain also has a parameter called height, which controls the overall height of a terrain object, and - here's the tricky part - any coordinates outside that height range get truncated. Thus, in order to get the effect we want, we need to set the height parameter of the terrain object to some large value, generate the actual noisy terrain at the top of the terrain object (with the desired hill height), and finally move the entire terrain object down until the top (containing the actual terrain) is level with the camera. 
+
+This technique creates a slight complication for our random noise generation. Before, the ground was at 0% of the terrain object's height (the bottom), and a peak was at 100% (the top). Now, the terrain needs to only span the upper "slice" of the very tall terrain object. For instance, if our terrain object has height 1000 and our random terrain has height 60, the terrain only spans 60/1000 = 6% of the terrain object, meaning the ground will be at 94% of the terrain object's height.
+
+To deal with this, we introduce the previously mentioned variable `heightRatio`, defined as the ratio between the desired maximum height and the actual terrain object's height:
+```csharp
+float heightRatio = height / REAL_HEIGHT;
+```
+Then, when we generate a random sample (which will be in the range 0 to 1), instead of just taking it and multiplying it by height, we instead do the following transformation:
+```csharp
+heights[y, x] = heightRatio * (sample - 1) + 1;
+```
+This operation "squeezes" the height to go from a maximum of 100% to a minimum of 1 - heightRatio, which matches the math in the example we did above.
+
+And with that, we have a randomly generated terrain that looks good in 2d!
